@@ -180,30 +180,36 @@ footer a{color:#7fd8d0}
     };
   }
 
-  /* One fit for a whole set of poses, so the body keeps its size while the view moves. */
+  /* One fit for a whole set of poses, so the body keeps its size while the view moves.
+     The head is drawn as a screen-space ellipse, so its real extent is measured too. */
   function fit(w, h, angles, samples, extra) {
+    var pad = 0.03, girth = 0.075;
     var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    function put(x, y) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
     angles.forEach(function (a) {
       var P = cam(a[0], a[1]);
       samples.forEach(function (J) {
         for (var key in J) {
           if (!J.hasOwnProperty(key)) continue;
           var q = P(J[key]);
-          if (q.x < minX) minX = q.x;
-          if (q.x > maxX) maxX = q.x;
-          if (q.y < minY) minY = q.y;
-          if (q.y > maxY) maxY = q.y;
+          put(q.x, q.y);
+        }
+        if (J.head) {
+          var hq = P(J.head);
+          put(hq.x - 0.088, hq.y - 0.104);
+          put(hq.x + 0.088, hq.y + 0.104);
         }
       });
       (extra || []).forEach(function (p) {
         var q2 = P(p);
-        if (q2.x < minX) minX = q2.x;
-        if (q2.x > maxX) maxX = q2.x;
-        if (q2.y < minY) minY = q2.y;
-        if (q2.y > maxY) maxY = q2.y;
+        put(q2.x, q2.y);
       });
     });
-    var pad = 0.07, girth = 0.13;
     minX -= girth; maxX += girth; minY -= girth; maxY += girth;
     var bw = (maxX - minX) || 1, bh = (maxY - minY) || 1;
     var scale = Math.min(w * (1 - 2 * pad) / bw, h * (1 - 2 * pad) / bh);
@@ -302,7 +308,7 @@ footer a{color:#7fd8d0}
     function R(m) { return m * scale; }
 
     /* props behind the figure (wall, frame) */
-    (opts.props || []).forEach(function (pr) {
+    if (!opts.bare) (opts.props || []).forEach(function (pr) {
       var q = pr.pts.map(function (p) { return Q(v(p[0], p[1], p[2])); });
       ctx.save();
       ctx.beginPath();
@@ -318,6 +324,7 @@ footer a{color:#7fd8d0}
     });
 
     /* floor mat */
+    if (!opts.bare) {
     var mc = [[-0.95, -0.42], [0.95, -0.42], [0.95, 0.42], [-0.95, 0.42]].map(function (c) {
       var q = Q(v(c[0], 0, c[1]));
       return { x: q.x, y: q.y };
@@ -330,20 +337,23 @@ footer a{color:#7fd8d0}
     ctx.fillStyle = "#19222e";
     ctx.fill();
     ctx.restore();
+    }
 
     /* contact shadow under the hips */
-    ctx.save();
-    ctx.globalAlpha = 0.28;
-    var base = Q(v(J.pel.x, 0, J.pel.z));
-    ctx.beginPath();
-    ctx.ellipse(base.x, base.y, scale * 0.40, scale * 0.075, 0, 0, 6.2832);
-    ctx.fillStyle = "#0a0f15";
-    ctx.fill();
-    ctx.restore();
+    if (!opts.bare) {
+      ctx.save();
+      ctx.globalAlpha = 0.28;
+      var base = Q(v(J.pel.x, 0, J.pel.z));
+      ctx.beginPath();
+      ctx.ellipse(base.x, base.y, scale * 0.40, scale * 0.075, 0, 0, 6.2832);
+      ctx.fillStyle = "#0a0f15";
+      ctx.fill();
+      ctx.restore();
+    }
 
     function figure(pp, dim) {
       var tones = dim ? { hi: "#d0dae8", mid: "#a8b7cb", lo: "#65788f" } : NEAR;
-      var far = FAR;
+      var far = opts.farTone || FAR;
       var j = {};
       for (var k in pp) { if (pp.hasOwnProperty(k)) j[k] = Q(pp[k]); }
       function L(a, b, rA, rB) { return { kind: "limb", a: a, b: b, rA: R(rA), rB: R(rB) }; }
@@ -362,7 +372,12 @@ footer a{color:#7fd8d0}
       farParts.push(L(j.ankL, j.toeL, 0.038, 0.024));
       chain([j.shL, mix(j.shL, j.elL, 0.5), j.elL], [0.048, 0.044, 0.036], farParts);
       farParts.push(L(j.elL, j.haL, 0.036, 0.024));
-      layer(ctx, w, h, farParts, far, scale, [{ c: j.kneeL, r: 0.075 }, { c: j.elL, r: 0.055 }]);
+      var farCreases = [{ c: j.kneeL, r: 0.075 }, { c: j.elL, r: 0.055 }];
+      (opts.creases || []).forEach(function (nm) {
+        var key = nm === "hipR" ? "hipL" : (nm === "kneeR" ? "kneeL" : null);
+        if (key && j[key]) farCreases.push({ c: j[key], r: 0.070 });
+      });
+      layer(ctx, w, h, farParts, far, scale, farCreases);
 
       var nearParts = [];
       nearParts.push(L(j.hipL, j.hipR, 0.076, 0.076));
@@ -378,8 +393,12 @@ footer a{color:#7fd8d0}
       nearParts.push(L(j.ankR, j.toeR, 0.042, 0.026));
       chain([j.shR, mix(j.shR, j.elR, 0.5), j.elR], [0.050, 0.046, 0.038], nearParts);
       nearParts.push(L(j.elR, j.haR, 0.038, 0.026));
-      layer(ctx, w, h, nearParts, tones, scale, [{ c: j.kneeR, r: 0.080 }, { c: j.elR, r: 0.058 },
-        { c: j.shR, r: 0.070 }, { c: j.hipR, r: 0.085 }, { c: j.chest, r: 0.070 }]);
+      var creases = [{ c: j.kneeR, r: 0.080 }, { c: j.elR, r: 0.058 },
+        { c: j.shR, r: 0.070 }, { c: j.hipR, r: 0.085 }, { c: j.chest, r: 0.070 }];
+      (opts.creases || []).forEach(function (nm) {
+        if (j[nm]) creases.push({ c: j[nm], r: 0.075 });
+      });
+      layer(ctx, w, h, nearParts, tones, scale, creases);
 
       /* head on its own layer: a touch lighter, and a crease where it leaves the shoulders,
          so the body still reads as a body from directly above */
@@ -458,8 +477,8 @@ footer a{color:#7fd8d0}
   function seated() {
     return {
       pel: v(0, 0.155, 0), waist: v(0, 0.36, 0), chest: v(0, 0.57, 0), head: v(0.01, 0.80, 0),
-      hipL: v(0, 0.14, 0.10), kneeL: v(0.42, 0.105, 0.12), ankL: v(0.80, 0.08, 0.12), toeL: v(0.82, 0.20, 0.12),
-      hipR: v(0, 0.14, -0.10), kneeR: v(0.42, 0.105, -0.12), ankR: v(0.80, 0.08, -0.12), toeR: v(0.82, 0.20, -0.12),
+      hipL: v(0, 0.14, 0.10), kneeL: v(0.40, 0.125, 0.14), ankL: v(0.74, 0.075, 0.18), toeL: v(0.79, 0.185, 0.18),
+      hipR: v(0, 0.14, -0.10), kneeR: v(0.40, 0.125, -0.14), ankR: v(0.74, 0.075, -0.18), toeR: v(0.79, 0.185, -0.18),
       shL: v(0, 0.55, 0.17), elL: v(0.05, 0.29, 0.19), haL: v(0.12, 0.15, 0.17),
       shR: v(0, 0.55, -0.17), elR: v(0.05, 0.29, -0.19), haR: v(0.12, 0.15, -0.17)
     };
@@ -504,7 +523,7 @@ footer a{color:#7fd8d0}
       var J = mixJ(A, B, k);
       J.head.y += 0.012 * k;
       return J;
-    }, arrow: "haR", cam: [1.5708, 0.10]
+    }, arrow: "haR", cam: [1.15, 0.45], far: { hi: "#93a7bf", mid: "#74889f", lo: "#4c5e74" }, crease: ["hipR","hipL","kneeR"]
   };
 
   /* shoulder rolls and shrugs */
@@ -517,7 +536,7 @@ footer a{color:#7fd8d0}
       ["elL", "elR", "haL", "haR"].forEach(function (s) { B[s].y += 0.05; });
       B.chest.y += 0.012;
       return mixJ(A, B, k);
-    }, arrow: "shR", cam: [1.5708, 0.10]
+    }, arrow: "shR", cam: [0.95, 0.42], far: { hi: "#93a7bf", mid: "#74889f", lo: "#4c5e74" }, crease: ["hipR","hipL","kneeR"]
   };
   P.e8 = P.m3;
 
@@ -531,7 +550,7 @@ footer a{color:#7fd8d0}
       at(B, "elL", 0.10, 0.29, 0.16); at(B, "elR", 0.00, 0.29, -0.21);
       at(B, "haL", 0.18, 0.15, 0.13); at(B, "haR", 0.07, 0.15, -0.19);
       return mixJ(A, B, k);
-    }, arrow: "head", cam: [1.5708, 0.16]
+    }, arrow: "head", cam: [0.95, 0.42], far: { hi: "#93a7bf", mid: "#74889f", lo: "#4c5e74" }, crease: ["hipR","hipL","kneeR"]
   };
   P.e5 = P.m4;
 
@@ -563,7 +582,7 @@ footer a{color:#7fd8d0}
       B.elL = v(0.16, 0.17, 0.20); B.haL = v(0.24, 0.19, 0.07);
       B.elR = v(0.16, 0.17, -0.20); B.haR = v(0.24, 0.19, -0.07);
       return mixJ(A, B, k);
-    }, arrow: "kneeL", cam: [0.22, 0.55]
+    }, arrow: "kneeL", cam: [1.35, 0.72]
   };
   P.e11 = P.m6;
 
@@ -574,7 +593,7 @@ footer a{color:#7fd8d0}
       at(A, "waist", 0.16, 0.645, 0); at(A, "chest", 0.33, 0.665, 0); at(A, "head", 0.53, 0.700, 0);
       at(B, "waist", 0.16, 0.505, 0); at(B, "chest", 0.33, 0.480, 0); at(B, "head", 0.56, 0.560, 0);
       return mixJ(A, B, k);
-    }, arrow: "chest", cam: [0, 0.10]
+    }, arrow: "chest", cam: [0.65, 0.22]
   };
 
   /* cat stretch against a wall: hands on the wall, thoracic flexion and extension */
@@ -596,7 +615,7 @@ footer a{color:#7fd8d0}
       at(B, "pel", -0.03, 0.945, 0);
       ["hipL", "hipR"].forEach(function (s) { B[s].x -= 0.03; });
       return mixJ(A, B, k);
-    }, arrow: "chest", cam: [0, 0.10],
+    }, arrow: "chest", cam: [0.40, 0.13],
     props: [{ pts: [[0.66, 0, -0.62], [0.66, 0, 0.62], [0.66, 1.65, 0.62], [0.66, 1.65, -0.62]], fill: "#1b2531" }]
   };
 
@@ -623,7 +642,7 @@ footer a{color:#7fd8d0}
       at(A, "head", 0.03, 0.80, 0);
       at(B, "head", -0.035, 0.795, 0);
       return mixJ(A, B, k);
-    }, arrow: "head", cam: [0, 0.10]
+    }, arrow: "head", cam: [0.95, 0.42], far: { hi: "#93a7bf", mid: "#74889f", lo: "#4c5e74" }, crease: ["hipR","hipL","kneeR"]
   };
 
   /* neck range of motion: turn and side-bend */
@@ -634,7 +653,7 @@ footer a{color:#7fd8d0}
       at(B, "head", 0.02, 0.785, 0.115);
       at(B, "chest", 0.005, 0.570, 0.015);
       return mixJ(A, B, k);
-    }, arrow: "head", cam: [1.5708, 0.10]
+    }, arrow: "head", cam: [0.95, 0.42], far: { hi: "#93a7bf", mid: "#74889f", lo: "#4c5e74" }, crease: ["hipR","hipL","kneeR"]
   };
 
   /* doorway chest stretch: arms open to the frame, chest eases forward */
@@ -655,7 +674,12 @@ footer a{color:#7fd8d0}
       at(B, "shL", 0.05, 1.375, 0.17); at(B, "shR", 0.05, 1.375, -0.17);
       ["hipL", "hipR", "kneeL", "kneeR"].forEach(function (s) { B[s].x += 0.03; });
       return mixJ(A, B, k);
-    }, arrow: "haR", cam: [1.5708, 0.10]
+    }, arrow: "haR", cam: [1.15, 0.32], far: { hi: "#93a7bf", mid: "#74889f", lo: "#4c5e74" }, crease: ["hipR","hipL","kneeR"],
+    props: [
+      { pts: [[0.03, 0, 0.44], [0.03, 0, 0.52], [0.03, 1.95, 0.52], [0.03, 1.95, 0.44]], fill: "#1b2531" },
+      { pts: [[0.03, 0, -0.44], [0.03, 0, -0.52], [0.03, 1.95, -0.52], [0.03, 1.95, -0.44]], fill: "#1b2531" },
+      { pts: [[0.03, 1.95, -0.52], [0.03, 1.95, 0.52], [0.03, 2.03, 0.52], [0.03, 2.03, -0.52]], fill: "#1b2531" }
+    ]
   };
 
   /* kneeling hip flexor lunge */
@@ -694,10 +718,10 @@ footer a{color:#7fd8d0}
         at(J, "pel", 0, pelY, 0);
         at(J, "waist", 0.14, waistY, 0);
         at(J, "chest", 0.28, chestY, 0);
-        at(J, "head", 0.48, 0.155, 0);
+        at(J, "head", 0.47, 0.150, 0);
         at(J, "hipL", -0.03, pelY - 0.01, 0.10); at(J, "hipR", -0.03, pelY - 0.01, -0.10);
-        at(J, "kneeL", 0.30, 0.36, 0.14); at(J, "ankL", 0.40, 0.10, 0.14); at(J, "toeL", 0.52, 0.09, 0.14);
-        at(J, "kneeR", 0.30, 0.36, -0.14); at(J, "ankR", 0.40, 0.10, -0.14); at(J, "toeR", 0.52, 0.09, -0.14);
+        at(J, "kneeL", -0.34, 0.40, 0.15); at(J, "ankL", -0.40, 0.095, 0.15); at(J, "toeL", -0.51, 0.075, 0.15);
+        at(J, "kneeR", -0.34, 0.40, -0.15); at(J, "ankR", -0.40, 0.095, -0.15); at(J, "toeR", -0.51, 0.075, -0.15);
         at(J, "shL", 0.27, chestY + 0.01, 0.17); at(J, "shR", 0.27, chestY + 0.01, -0.17);
         at(J, "elL", 0.05, 0.14, 0.21); at(J, "haL", -0.18, 0.13, 0.21);
         at(J, "elR", 0.05, 0.14, -0.21); at(J, "haR", -0.18, 0.13, -0.21);
@@ -706,7 +730,7 @@ footer a{color:#7fd8d0}
       bent(A, 0.135, 0.145, 0.155);
       bent(B, 0.40, 0.30, 0.185);
       return mixJ(A, B, k);
-    }, arrow: "pel", cam: [0, 0.10]
+    }, arrow: "pel", cam: [0.26, 0.22], crease: ["chest", "waist", "hipR", "kneeR"]
   };
 
   /* bird-dog: opposite arm and leg reach out long */
@@ -739,7 +763,7 @@ footer a{color:#7fd8d0}
       }
       cross(A, 0); cross(B, 0.018);
       return mixJ(A, B, k);
-    }, arrow: "chest", cam: [0.9, 0.30]
+    }, arrow: "chest", cam: [0.95, 0.38], far: { hi: "#93a7bf", mid: "#74889f", lo: "#4c5e74" }, crease: ["hipR","hipL","kneeR"]
   };
 
   root.POSES = P;
@@ -804,7 +828,8 @@ footer a{color:#7fd8d0}
     };
     st.draw = function(t){
       Fig3D.draw(ctx, cv.width, cv.height, P.f(t), st.yaw, st.pitch,
-                 {fit: st.fit, arrows: st.arrows, props: P.props});
+                 {fit: st.fit, arrows: st.arrows, props: P.props,
+                  farTone: P.far, creases: P.crease});
     };
     st.size(); st.draw(0);
     states.push(st);
