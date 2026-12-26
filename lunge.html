@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>උදේ-හවස ව්‍යායාම</title>
+<style>
+  :root{ --bg:#0f141a; --card:#161d26; --line:#243040; --ink:#e9eef6; --dim:#9fb0c6; --amber:#f2b366; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,"Segoe UI",system-ui,"Noto Sans Sinhala",sans-serif;
+       font-size:17px;line-height:1.55;-webkit-text-size-adjust:100%}
+  .wrap{max-width:430px;margin:0 auto;padding:16px 14px 40px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px 14px 16px}
+  h3{margin:2px 0 2px;font-size:20px;letter-spacing:.2px}
+  .num{display:inline-block;min-width:26px;height:26px;line-height:26px;text-align:center;
+       background:#22303f;color:var(--amber);border-radius:8px;font-size:14px;margin-right:8px;font-weight:700}
+  .si{color:var(--amber);font-size:15px}
+  .why{color:var(--ink);margin:10px 0 6px}
+  .dose,.feel{margin:4px 0;color:var(--dim)}
+  .dose b,.feel b{color:var(--ink);font-weight:600}
+  .figwrap{position:relative;margin:10px -4px 6px;touch-action:pan-y}
+  canvas{display:block;width:100%;height:auto;border-radius:14px;background:#0d1218}
+  .pills{display:flex;gap:8px;justify-content:center;margin-top:8px}
+  .pill{border:1px solid var(--line);background:#111925;color:var(--dim);font:inherit;font-size:14px;
+        padding:7px 13px;border-radius:999px}
+  .pill[aria-pressed="true"]{background:#22303f;color:var(--amber);border-color:#33465c}
+  .dots{display:flex;gap:6px;justify-content:center;margin-top:8px}
+  .dot{width:6px;height:6px;border-radius:50%;background:#2b3a4d}
+  .dot.on{background:var(--amber)}
+  .foot{margin-top:14px}
+  .tick{font:inherit;font-size:15px;padding:11px 20px;border-radius:12px;border:1px solid #33465c;
+        background:#1b2734;color:var(--ink);width:100%}
+  .tick[aria-pressed="true"]{background:#2c4a34;border-color:#3f6b4b;color:#cfe9d5}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <article class="card" data-id="e12">
+    <h3><span class="num">12</span>Hip flexor lunge stretch</h3>
+    <span class="si">Lunge — ඉණ ඉදිරිය දිග හැරීම</span>
+    <div class="figwrap" id="fw">
+      <canvas id="c" width="780" height="600" aria-label="Hip flexor lunge stretch"></canvas>
+      <div class="pills" id="pills"></div>
+      <div class="dots" id="dots"></div>
+    </div>
+    <p class="why">ඉණ ඉදිරියේ මාංශපේශිය (hip flexor) දිග හරිනවා. ඒක තද වුණාම ඉණ ඉදිරියට ඇදෙනවා.</p>
+    <p class="dose"><b>කොපමණ:</b> පැත්තකට හුස්ම 3ක්, 2 වතාවක්.</p>
+    <p class="feel"><b>දැනෙන්න ඕනේ:</b> ඉණ ඉදිරියේ සහ කලවා ඉදිරියේ ඇදීමක්. දණහිසේ ඇනීමක් නම් නවත්තන්න.</p>
+    <div class="foot"><button class="tick" type="button" aria-pressed="false">කළා</button></div>
+  </article>
+</div>
+<script>
+/* Jointed 3D figure renderer: capsule limbs, one light, depth sort, orthographic camera. */
+(function (root) {
+  var BODY = "#dfe7f2", FARB = "#8fa0b6", SKIN = "#e8eef7";
+
+  function v(x, y, z) { return { x: x, y: y, z: z }; }
+  function add(a, b) { return v(a.x + b.x, a.y + b.y, a.z + b.z); }
+  function sub(a, b) { return v(a.x - b.x, a.y - b.y, a.z - b.z); }
+  function mul(a, s) { return v(a.x * s, a.y * s, a.z * s); }
+  function len(a) { return Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z); }
+  function norm(a) { var l = len(a) || 1; return mul(a, 1 / l); }
+  function lerp(a, b, t) { return v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t); }
+  function ease(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+
+  /* Pose: joints in metres, x forward, y up, z to the figure's left. */
+  /* Two-link IK in the x/y plane: returns the joint between a and b. */
+  function ik(a, b, l1, l2, pick) {
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+    d = Math.max(Math.abs(l1 - l2) + 1e-3, Math.min(l1 + l2 - 1e-3, d));
+    var ux = dx / d, uy = dy / d;
+    var along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    var h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+    var px = -uy, py = ux;
+    var k1 = v(a.x + ux * along + px * h, a.y + uy * along + py * h, 0);
+    var k2 = v(a.x + ux * along - px * h, a.y + uy * along - py * h, 0);
+    return pick(k1, k2);
+  }
+
+  function pose(t) {
+    var k = ease(t);                                  // 0 = upright start, 1 = deepest
+    var pel = v(0.02 + 0.11 * k, 0.535 - 0.045 * k, 0);
+    var chest = v(pel.x + 0.03 + 0.03 * k, pel.y + 0.40, 0);
+    var waist = lerp(pel, chest, 0.45);
+    var head = v(chest.x + 0.06 + 0.02 * k, chest.y + 0.235, 0);
+    var hipL = add(pel, v(-0.01, 0.0, 0.10));
+    var hipR = add(pel, v(-0.01, 0.0, -0.10));
+    /* feet stay planted; the hips sink and travel forward */
+    var ankR = v(0.38, 0.075, -0.10);
+    var ankL = v(0.02 - 0.50, 0.075, 0.10);
+    var kneeL = ik(hipL, ankL, 0.45, 0.42, function (a, b) { return a.y < b.y ? a : b; });
+    var kneeR = ik(hipR, ankR, 0.45, 0.42, function (a, b) { return a.x > b.x ? a : b; });
+    kneeL.z = hipL.z; kneeR.z = hipR.z;
+    var toeL = v(ankL.x - 0.13, 0.045, ankL.z);
+    var toeR = v(ankR.x + 0.14, 0.045, ankR.z);
+    /* arms: hands rest on the front thigh */
+    var shL = add(chest, v(-0.02, -0.03, 0.17));
+    var shR = add(chest, v(-0.02, -0.03, -0.17));
+    var handR = v(kneeR.x - 0.02, kneeR.y + 0.10, kneeR.z + 0.02);
+    var handL = v(kneeL.x + 0.10, kneeL.y + 0.20, kneeL.z - 0.03);
+    var elR = ik(shR, handR, 0.29, 0.27, function (a, b) { return a.x > b.x ? a : b; });
+    var elL = ik(shL, handL, 0.29, 0.27, function (a, b) { return a.x > b.x ? a : b; });
+    return {
+      pel: pel, waist: waist, chest: chest, head: head,
+      hipL: hipL, hipR: hipR,
+      kneeL: kneeL, ankL: ankL, toeL: toeL,
+      kneeR: kneeR, ankR: ankR, toeR: toeR,
+      shL: shL, elL: elL, haL: handL,
+      shR: shR, elR: elR, haR: handR
+    };
+  }
+
+  function cam(yaw, pitch) {
+    var cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    return function (p) {
+      var x = p.x * cy + p.z * sy;
+      var z = -p.x * sy + p.z * cy;
+      var y = p.y * cp - z * sp;
+      var d = z * cp + p.y * sp;
+      return { x: x, y: y, d: d };
+    };
+  }
+
+  var LIGHT = norm(v(-0.45, 0.75, 0.55));
+
+  function shade(base, n, far) {
+    var l = Math.max(0, n.x * LIGHT.x + n.y * LIGHT.y + n.z * LIGHT.z);
+    var k = 0.45 + 0.75 * l;
+    var c = far ? [143, 160, 182] : hex(base);
+    var r = Math.min(255, c[0] * k) | 0, g = Math.min(255, c[1] * k) | 0, b = Math.min(255, c[2] * k) | 0;
+    return "rgb(" + r + "," + g + "," + b + ")";
+  }
+  function hex(h) {
+    return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)];
+  }
+
+  function tone(base, far, k) {
+    var c = far ? [143, 160, 182] : hex(base);
+    var r = Math.min(255, Math.round(c[0] * k));
+    var g = Math.min(255, Math.round(c[1] * k));
+    var b = Math.min(255, Math.round(c[2] * k));
+    return "rgb(" + r + "," + g + "," + b + ")";
+  }
+
+  /* A capsule drawn as one thick round-capped stroke with a cross gradient. */
+  function capsule(ctx, P, a, b, r, base, far) {
+    var A = P(a), B = P(b);
+    var dx = B.x - A.x, dy = B.y - A.y, dl = Math.sqrt(dx * dx + dy * dy) || 1;
+    var nx = -dy / dl, ny = dx / dl;
+    var mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+    var g = ctx.createLinearGradient(mx - nx * r, my - ny * r, mx + nx * r, my + ny * r);
+    g.addColorStop(0, tone(base, far, 0.62));
+    g.addColorStop(0.45, tone(base, far, 1.06));
+    g.addColorStop(1, tone(base, far, 0.74));
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineWidth = 2 * r;
+    ctx.strokeStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(A.x, A.y);
+    ctx.lineTo(B.x, B.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function ball(ctx, P, p, r, base, far) {
+    var C = P(p);
+    var g = ctx.createRadialGradient(C.x - r * 0.35, C.y - r * 0.4, r * 0.15, C.x, C.y, r);
+    g.addColorStop(0, tone(base, far, 1.12));
+    g.addColorStop(0.7, tone(base, far, 0.95));
+    g.addColorStop(1, tone(base, far, 0.7));
+    ctx.beginPath();
+    ctx.arc(C.x, C.y, r, 0, 6.2832);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  /* One fit for every angle, so the body keeps its size while the view swipes. */
+  function fit(w, h, angles) {
+    var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    angles.forEach(function (a) {
+      var P = cam(a[0], a[1]);
+      for (var ti = 0; ti <= 6; ti++) {
+        var pp = pose(ti / 6);
+        for (var key in pp) {
+          if (!pp.hasOwnProperty(key)) continue;
+          var q = P(pp[key]);
+          if (q.x < minX) minX = q.x;
+          if (q.x > maxX) maxX = q.x;
+          if (q.y < minY) minY = q.y;
+          if (q.y > maxY) maxY = q.y;
+        }
+      }
+    });
+    var pad = 0.07;
+    var bw = (maxX - minX) || 1, bh = (maxY - minY) || 1;
+    var scale = Math.min(w * (1 - 2 * pad) / bw, h * (1 - 2 * pad) / bh);
+    var cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    return { scale: scale, ox: w / 2 - cx * scale, oy: h / 2 + cy * scale };
+  }
+
+  var SEGS = [
+    ["trunkA", "pel", "waist", 0.093, BODY, false],
+    ["trunkB", "waist", "chest", 0.104, BODY, false],
+    ["pelvis", "hipL", "hipR", 0.082, BODY, false],
+    ["neck", "chest", null, 0.050, BODY, false],
+    ["thighL", "hipL", "kneeL", 0.078, FARB, true],
+    ["shinL", "kneeL", "ankL", 0.058, FARB, true],
+    ["footL", "ankL", "toeL", 0.040, FARB, true],
+    ["thighR", "hipR", "kneeR", 0.086, BODY, false],
+    ["shinR", "kneeR", "ankR", 0.062, BODY, false],
+    ["footR", "ankR", "toeR", 0.044, BODY, false],
+    ["armL", "shL", "elL", 0.048, FARB, true],
+    ["foreL", "elL", "haL", 0.042, FARB, true],
+    ["armR", "shR", "elR", 0.052, BODY, false],
+    ["foreR", "elR", "haR", 0.045, BODY, false]
+  ];
+
+  function draw(ctx, w, h, t, yaw, pitch, opts) {
+    opts = opts || {};
+    ctx.clearRect(0, 0, w, h);
+    var p = pose(t);
+    var P = cam(yaw, pitch);
+    var f = opts.fit || fit(w, h, [[yaw, pitch]]);
+    var scale = f.scale, ox = f.ox, oy = f.oy;
+    function Q(pt) { var q = P(pt); return { x: ox + q.x * scale, y: oy - q.y * scale, d: q.d }; }
+
+    /* floor mat */
+    var m = [[-1.05, -0.50], [1.05, -0.50], [1.05, 0.50], [-1.05, 0.50]].map(function (c) {
+      var q = Q(v(c[0], 0, c[1]));
+      return { x: q.x, y: q.y };
+    });
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(m[0].x, m[0].y);
+    for (var mi = 1; mi < 4; mi++) ctx.lineTo(m[mi].x, m[mi].y);
+    ctx.closePath();
+    ctx.fillStyle = "#19222e";
+    ctx.fill();
+    ctx.restore();
+
+    /* contact shadow */
+    ctx.save();
+    ctx.globalAlpha = 0.30;
+    var foot = Q(v(0.02, 0.0, 0.0));
+    ctx.beginPath();
+    ctx.ellipse(foot.x, foot.y, scale * 0.44, scale * 0.07, 0, 0, 6.2832);
+    ctx.fillStyle = "#0a0f15";
+    ctx.fill();
+    ctx.restore();
+
+    function figure(pp, alpha) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      var segs = SEGS.map(function (d) {
+        var a = pp[d[1]];
+        var b = d[2] ? pp[d[2]] : add(pp.chest, v(0.03, 0.18, 0));
+        return { a: a, b: b, r: d[3] * scale, base: d[4], far: d[5], d: (Q(a).d + Q(b).d) / 2 };
+      });
+      segs.sort(function (x, y) { return x.d - y.d; });
+      segs.forEach(function (sg) { capsule(ctx, Q, sg.a, sg.b, sg.r, sg.base, sg.far); });
+      ball(ctx, Q, pp.pel, 0.078 * scale, BODY, false);
+      ball(ctx, Q, pp.chest, 0.092 * scale, BODY, false);
+      ball(ctx, Q, pp.haL, 0.040 * scale, FARB, true);
+      ball(ctx, Q, pp.haR, 0.042 * scale, BODY, false);
+      ball(ctx, Q, pp.head, 0.096 * scale, SKIN, false);
+      ctx.restore();
+    }
+
+    if (opts.ghost) figure(pose(0), 0.13);
+    figure(p, 1);
+
+    /* movement path: the hips travel forward into the stretch */
+    if (opts.path) {
+      ctx.save();
+      var hip1 = Q(pose(1).pel);
+      var ay = hip1.y + scale * 0.04;
+      var sx = hip1.x + scale * 0.10, ex = hip1.x + scale * 0.46;
+      ctx.strokeStyle = "rgba(242,179,102,0.85)";
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(sx, ay);
+      ctx.lineTo(ex - 11, ay);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(ex, ay);
+      ctx.lineTo(ex - 12, ay - 6.5);
+      ctx.lineTo(ex - 12, ay + 6.5);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(242,179,102,0.95)";
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  root.Fig3D = { draw: draw, pose: pose, fit: fit };
+})(window);
+
+</script>
+<script>
+(function () {
+  var ANGLES = [
+    { yaw: 0.16, pitch: 0.10, label: "පැත්ත" },
+    { yaw: 0.86, pitch: 0.14, label: "3/4" },
+    { yaw: 0.30, pitch: 0.42, label: "උඩින්" }
+  ];
+  var cv = document.getElementById("c"), ctx = cv.getContext("2d");
+  var pills = document.getElementById("pills"), dots = document.getElementById("dots");
+  var cur = 0, fit = null;
+
+  ANGLES.forEach(function (a, i) {
+    var b = document.createElement("button");
+    b.className = "pill"; b.type = "button"; b.textContent = a.label;
+    b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+    b.onclick = function () { setAngle(i); };
+    pills.appendChild(b);
+    var d = document.createElement("span");
+    d.className = "dot" + (i === 0 ? " on" : "");
+    dots.appendChild(d);
+  });
+
+  function setAngle(i) {
+    cur = (i + ANGLES.length) % ANGLES.length;
+    for (var k = 0; k < pills.children.length; k++) {
+      pills.children[k].setAttribute("aria-pressed", k === cur ? "true" : "false");
+      dots.children[k].className = "dot" + (k === cur ? " on" : "");
+    }
+    draw(now());
+  }
+
+  /* swipe */
+  var sx = null;
+  var fw = document.getElementById("fw");
+  fw.addEventListener("touchstart", function (e) { sx = e.touches[0].clientX; }, { passive: true });
+  fw.addEventListener("touchend", function (e) {
+    if (sx === null) return;
+    var dx = e.changedTouches[0].clientX - sx;
+    if (Math.abs(dx) > 34) setAngle(cur + (dx < 0 ? 1 : -1));
+    sx = null;
+  }, { passive: true });
+  fw.addEventListener("pointerdown", function (e) { sx = e.clientX; });
+  fw.addEventListener("pointerup", function (e) {
+    if (sx === null) return;
+    var dx = e.clientX - sx;
+    if (Math.abs(dx) > 34) setAngle(cur + (dx < 0 ? 1 : -1));
+    sx = null;
+  });
+
+  /* size */
+  function size() {
+    var cssW = cv.clientWidth || 360;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(cssW * dpr);
+    cv.height = Math.round(cssW * 0.78 * dpr);
+    fit = null;
+  }
+  window.addEventListener("resize", size);
+
+  /* loop: start hold, move, end hold, return */
+  var T = 6200;
+  function now() { return (Date.now() % T) / T; }
+  function phase(u) {
+    if (u < 0.14) return 0;
+    if (u < 0.50) return (u - 0.14) / 0.36;
+    if (u < 0.72) return 1;
+    if (u < 0.96) return 1 - (u - 0.72) / 0.24;
+    return 0;
+  }
+  var last = -1;
+  function draw(u) {
+    var t = phase(u);
+    if (!fit) fit = Fig3D.fit(cv.width, cv.height, ANGLES.map(function (a) { return [a.yaw, a.pitch]; }));
+    var a = ANGLES[cur];
+    Fig3D.draw(ctx, cv.width, cv.height, t, a.yaw, a.pitch, { fit: fit, path: true });
+  }
+  function tick() { draw(now()); requestAnimationFrame(tick); }
+
+  size(); setAngle(0); requestAnimationFrame(tick);
+
+  /* tick button */
+  var tb = document.querySelector(".tick"), KEY = "mob-e12";
+  function paint() {
+    var on = localStorage.getItem(KEY) === "1";
+    tb.setAttribute("aria-pressed", on ? "true" : "false");
+    tb.textContent = on ? "කළා ✓" : "කළා";
+  }
+  tb.onclick = function () {
+    localStorage.setItem(KEY, localStorage.getItem(KEY) === "1" ? "0" : "1");
+    paint();
+  };
+  paint();
+})();
+</script>
+</body>
+</html>
