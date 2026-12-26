@@ -21,11 +21,7 @@
   .dose b,.feel b{color:var(--ink);font-weight:600}
   .figwrap{position:relative;margin:10px -4px 6px;touch-action:pan-y}
   canvas{display:block;width:100%;height:auto;border-radius:14px;background:#0d1218}
-  .pills{display:flex;gap:8px;justify-content:center;margin-top:8px}
-  .pill{border:1px solid var(--line);background:#111925;color:var(--dim);font:inherit;font-size:14px;
-        padding:7px 13px;border-radius:999px}
-  .pill[aria-pressed="true"]{background:#22303f;color:var(--amber);border-color:#33465c}
-  .hint{margin-top:7px;text-align:center;font-size:12.5px;color:#6b7d93;letter-spacing:.2px}
+  .hint{margin-top:9px;text-align:center;font-size:12.5px;color:#6b7d93;letter-spacing:.2px}
   .foot{margin-top:14px}
   .tick{font:inherit;font-size:15px;padding:11px 20px;border-radius:12px;border:1px solid #33465c;
         background:#1b2734;color:var(--ink);width:100%}
@@ -39,7 +35,6 @@
     <span class="si">Lunge — ඉණ ඉදිරිය දිග හැරීම</span>
     <div class="figwrap" id="fw">
       <canvas id="c" width="780" height="600" aria-label="Hip flexor lunge stretch"></canvas>
-      <div class="pills" id="pills"></div>
       <div class="hint">ඇඟිල්ලෙන් කරකවන්න</div>
     </div>
     <p class="why">ඉණ ඉදිරියේ මාංශපේශිය (hip flexor) දිග හරිනවා. ඒක තද වුණාම ඉණ ඉදිරියට ඇදෙනවා.</p>
@@ -359,55 +354,30 @@
 </script>
 <script>
 (function () {
-  var ANGLES = [
-    { yaw: 0.00, pitch: 0.05, label: "පැත්ත" },
-    { yaw: 0.00, pitch: 1.45, label: "උඩින්" }
-  ];
-  var MATC = [{ x: -0.95, y: 0, z: -0.42 }, { x: 0.95, y: 0, z: -0.42 },
-              { x: 0.95, y: 0, z: 0.42 }, { x: -0.95, y: 0, z: 0.42 }];
+  var VIEW = { yaw: 0.00, pitch: 0.06 };
   var cv = document.getElementById("c"), ctx = cv.getContext("2d");
-  var pills = document.getElementById("pills");
-  var cur = 0, yaw = ANGLES[0].yaw, pitch = ANGLES[0].pitch, free = false;
+  var yaw = VIEW.yaw, pitch = VIEW.pitch;
 
-  ANGLES.forEach(function (a, i) {
-    var b = document.createElement("button");
-    b.className = "pill"; b.type = "button"; b.textContent = a.label;
-    b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
-    b.onclick = function () { setAngle(i); };
-    pills.appendChild(b);
-  });
-
-  function setAngle(i) {
-    cur = (i + ANGLES.length) % ANGLES.length;
-    yaw = ANGLES[cur].yaw; pitch = ANGLES[cur].pitch; free = false;
-    for (var k = 0; k < pills.children.length; k++) {
-      pills.children[k].setAttribute("aria-pressed", k === cur ? "true" : "false");
+  /* drag to turn: sideways swings the camera round, up and down tilts it */
+  var sx = null, sy = null;
+  var fw = document.getElementById("fw");
+  function start(x, y) { sx = x; sy = y; }
+  function move(x, y) {
+    if (sx === null) return;
+    var dx = x - sx, dy = y - sy;
+    if (Math.abs(dx) > 4) { yaw += dx * 0.012; sx = x; }
+    if (Math.abs(dy) > 4) {
+      pitch = Math.max(-0.45, Math.min(1.15, pitch + dy * 0.006)); sy = y;
     }
     draw(now());
   }
-
-  /* drag to turn, swipe to move between the set views */
-  var sx = null, sy = null, moved = 0;
-  var fw = document.getElementById("fw");
-  function start(x, y) { sx = x; sy = y; moved = 0; }
-  function move(x, y) {
-    if (sx === null) return;
-    var dx = x - sx;
-    moved += Math.abs(dx);
-    if (Math.abs(dx) > 6) { free = true; yaw += dx * 0.012; sx = x; draw(now()); }
-  }
-  function end(x) {
-    if (sx === null) return;
-    var dx = x - sx;
-    if (!free && Math.abs(dx) > 34) setAngle(cur + (dx < 0 ? 1 : -1));
-    sx = null;
-  }
+  function end() { sx = null; }
   fw.addEventListener("touchstart", function (e) { start(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
   fw.addEventListener("touchmove", function (e) { move(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
-  fw.addEventListener("touchend", function (e) { end(e.changedTouches[0].clientX); }, { passive: true });
+  fw.addEventListener("touchend", function () { end(); }, { passive: true });
   fw.addEventListener("pointerdown", function (e) { start(e.clientX, e.clientY); });
   fw.addEventListener("pointermove", function (e) { move(e.clientX, e.clientY); });
-  fw.addEventListener("pointerup", function (e) { end(e.clientX); });
+  fw.addEventListener("pointerup", function () { end(); });
 
   /* size */
   function size() {
@@ -429,13 +399,11 @@
     return 0;
   }
   function draw(u) {
-    var t = phase(u);
-    Fig3D.draw(ctx, cv.width, cv.height, t, yaw, pitch,
-               { path: true, fitExtra: (ANGLES[cur] && ANGLES[cur].mat && !free) ? MATC : null });
+    Fig3D.draw(ctx, cv.width, cv.height, phase(u), yaw, pitch, { path: true });
   }
   function tick() { draw(now()); requestAnimationFrame(tick); }
 
-  size(); setAngle(0); requestAnimationFrame(tick);
+  size(); draw(now()); requestAnimationFrame(tick);
 
   /* tick button */
   var tb = document.querySelector(".tick"), KEY = "mob-e12";
