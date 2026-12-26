@@ -25,9 +25,7 @@
   .pill{border:1px solid var(--line);background:#111925;color:var(--dim);font:inherit;font-size:14px;
         padding:7px 13px;border-radius:999px}
   .pill[aria-pressed="true"]{background:#22303f;color:var(--amber);border-color:#33465c}
-  .dots{display:flex;gap:6px;justify-content:center;margin-top:8px}
-  .dot{width:6px;height:6px;border-radius:50%;background:#2b3a4d}
-  .dot.on{background:var(--amber)}
+  .hint{margin-top:7px;text-align:center;font-size:12.5px;color:#6b7d93;letter-spacing:.2px}
   .foot{margin-top:14px}
   .tick{font:inherit;font-size:15px;padding:11px 20px;border-radius:12px;border:1px solid #33465c;
         background:#1b2734;color:var(--ink);width:100%}
@@ -42,7 +40,7 @@
     <div class="figwrap" id="fw">
       <canvas id="c" width="780" height="600" aria-label="Hip flexor lunge stretch"></canvas>
       <div class="pills" id="pills"></div>
-      <div class="dots" id="dots"></div>
+      <div class="hint">ඇඟිල්ලෙන් කරකවන්න</div>
     </div>
     <p class="why">ඉණ ඉදිරියේ මාංශපේශිය (hip flexor) දිග හරිනවා. ඒක තද වුණාම ඉණ ඉදිරියට ඇදෙනවා.</p>
     <p class="dose"><b>කොපමණ:</b> පැත්තකට හුස්ම 3ක්, 2 වතාවක්.</p>
@@ -51,9 +49,11 @@
   </article>
 </div>
 <script>
-/* Jointed 3D figure renderer: capsule limbs, one light, depth sort, orthographic camera. */
+/* Jointed 3D figure renderer: continuous silhouette, tapered limbs, one light, depth layers. */
 (function (root) {
-  var BODY = "#dfe7f2", FARB = "#8fa0b6", SKIN = "#e8eef7";
+  var NEAR = { hi: "#eaf2fd", mid: "#a9bacf", lo: "#56687f" };
+  var FAR = { hi: "#7f93ac", mid: "#5f7288", lo: "#39485c" };
+  var SKIN = { hi: "#ffffff", mid: "#e8eef7", lo: "#a6b5c8" };
 
   function v(x, y, z) { return { x: x, y: y, z: z }; }
   function add(a, b) { return v(a.x + b.x, a.y + b.y, a.z + b.z); }
@@ -64,7 +64,6 @@
   function lerp(a, b, t) { return v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t); }
   function ease(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
 
-  /* Pose: joints in metres, x forward, y up, z to the figure's left. */
   /* Two-link IK in the x/y plane: returns the joint between a and b. */
   function ik(a, b, l1, l2, pick) {
     var dx = b.x - a.x, dy = b.y - a.y;
@@ -79,15 +78,15 @@
     return pick(k1, k2);
   }
 
+  /* Pose: joints in metres, x forward, y up, z to the figure's left. */
   function pose(t) {
-    var k = ease(t);                                  // 0 = upright start, 1 = deepest
+    var k = ease(t);
     var pel = v(0.02 + 0.11 * k, 0.535 - 0.045 * k, 0);
     var chest = v(pel.x + 0.03 + 0.03 * k, pel.y + 0.40, 0);
     var waist = lerp(pel, chest, 0.45);
     var head = v(chest.x + 0.06 + 0.02 * k, chest.y + 0.235, 0);
     var hipL = add(pel, v(-0.01, 0.0, 0.10));
     var hipR = add(pel, v(-0.01, 0.0, -0.10));
-    /* feet stay planted; the hips sink and travel forward */
     var ankR = v(0.38, 0.075, -0.10);
     var ankL = v(0.02 - 0.50, 0.075, 0.10);
     var kneeL = ik(hipL, ankL, 0.45, 0.42, function (a, b) { return a.y < b.y ? a : b; });
@@ -95,7 +94,6 @@
     kneeL.z = hipL.z; kneeR.z = hipR.z;
     var toeL = v(ankL.x - 0.13, 0.045, ankL.z);
     var toeR = v(ankR.x + 0.14, 0.045, ankR.z);
-    /* arms: hands rest on the front thigh */
     var shL = add(chest, v(-0.02, -0.03, 0.17));
     var shR = add(chest, v(-0.02, -0.03, -0.17));
     var handR = v(kneeR.x - 0.02, kneeR.y + 0.10, kneeR.z + 0.02);
@@ -123,62 +121,8 @@
     };
   }
 
-  var LIGHT = norm(v(-0.45, 0.75, 0.55));
-
-  function shade(base, n, far) {
-    var l = Math.max(0, n.x * LIGHT.x + n.y * LIGHT.y + n.z * LIGHT.z);
-    var k = 0.45 + 0.75 * l;
-    var c = far ? [143, 160, 182] : hex(base);
-    var r = Math.min(255, c[0] * k) | 0, g = Math.min(255, c[1] * k) | 0, b = Math.min(255, c[2] * k) | 0;
-    return "rgb(" + r + "," + g + "," + b + ")";
-  }
-  function hex(h) {
-    return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)];
-  }
-
-  function tone(base, far, k) {
-    var c = far ? [143, 160, 182] : hex(base);
-    var r = Math.min(255, Math.round(c[0] * k));
-    var g = Math.min(255, Math.round(c[1] * k));
-    var b = Math.min(255, Math.round(c[2] * k));
-    return "rgb(" + r + "," + g + "," + b + ")";
-  }
-
-  /* A capsule drawn as one thick round-capped stroke with a cross gradient. */
-  function capsule(ctx, P, a, b, r, base, far) {
-    var A = P(a), B = P(b);
-    var dx = B.x - A.x, dy = B.y - A.y, dl = Math.sqrt(dx * dx + dy * dy) || 1;
-    var nx = -dy / dl, ny = dx / dl;
-    var mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
-    var g = ctx.createLinearGradient(mx - nx * r, my - ny * r, mx + nx * r, my + ny * r);
-    g.addColorStop(0, tone(base, far, 0.62));
-    g.addColorStop(0.45, tone(base, far, 1.06));
-    g.addColorStop(1, tone(base, far, 0.74));
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineWidth = 2 * r;
-    ctx.strokeStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(A.x, A.y);
-    ctx.lineTo(B.x, B.y);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function ball(ctx, P, p, r, base, far) {
-    var C = P(p);
-    var g = ctx.createRadialGradient(C.x - r * 0.35, C.y - r * 0.4, r * 0.15, C.x, C.y, r);
-    g.addColorStop(0, tone(base, far, 1.12));
-    g.addColorStop(0.7, tone(base, far, 0.95));
-    g.addColorStop(1, tone(base, far, 0.7));
-    ctx.beginPath();
-    ctx.arc(C.x, C.y, r, 0, 6.2832);
-    ctx.fillStyle = g;
-    ctx.fill();
-  }
-
   /* One fit for every angle, so the body keeps its size while the view swipes. */
-  function fit(w, h, angles) {
+  function fit(w, h, angles, extra) {
     var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
     angles.forEach(function (a) {
       var P = cam(a[0], a[1]);
@@ -194,41 +138,126 @@
         }
       }
     });
+    if (extra) angles.forEach(function (a) {
+      var P2 = cam(a[0], a[1]);
+      extra.forEach(function (wp) {
+        var q2 = P2(wp);
+        if (q2.x < minX) minX = q2.x;
+        if (q2.x > maxX) maxX = q2.x;
+        if (q2.y < minY) minY = q2.y;
+        if (q2.y > maxY) maxY = q2.y;
+      });
+    });
     var pad = 0.07;
+    /* leave room for limb thickness, not just the joint points */
+    var girth = 0.13;
+    minX -= girth; maxX += girth; minY -= girth; maxY += girth;
     var bw = (maxX - minX) || 1, bh = (maxY - minY) || 1;
     var scale = Math.min(w * (1 - 2 * pad) / bw, h * (1 - 2 * pad) / bh);
     var cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
     return { scale: scale, ox: w / 2 - cx * scale, oy: h / 2 + cy * scale };
   }
 
-  var SEGS = [
-    ["trunkA", "pel", "waist", 0.093, BODY, false],
-    ["trunkB", "waist", "chest", 0.104, BODY, false],
-    ["pelvis", "hipL", "hipR", 0.082, BODY, false],
-    ["neck", "chest", null, 0.050, BODY, false],
-    ["thighL", "hipL", "kneeL", 0.078, FARB, true],
-    ["shinL", "kneeL", "ankL", 0.058, FARB, true],
-    ["footL", "ankL", "toeL", 0.040, FARB, true],
-    ["thighR", "hipR", "kneeR", 0.086, BODY, false],
-    ["shinR", "kneeR", "ankR", 0.062, BODY, false],
-    ["footR", "ankR", "toeR", 0.044, BODY, false],
-    ["armL", "shL", "elL", 0.048, FARB, true],
-    ["foreL", "elL", "haL", 0.042, FARB, true],
-    ["armR", "shR", "elR", 0.052, BODY, false],
-    ["foreR", "elR", "haR", 0.045, BODY, false]
-  ];
+  /* Tapered limb as one subpath: round cap at each end, straight sides between. */
+  function limb(ctx, A, B, rA, rB) {
+    var dx = B.x - A.x, dy = B.y - A.y;
+    var d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+    var au = Math.atan2(dy, dx), N = 10, i, t;
+    for (i = 0; i <= N; i++) {
+      t = -Math.PI / 2 + Math.PI * i / N;
+      var x = B.x + Math.cos(au + t) * rB, y = B.y + Math.sin(au + t) * rB;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    for (i = 0; i <= N; i++) {
+      t = Math.PI / 2 + Math.PI * i / N;
+      ctx.lineTo(A.x + Math.cos(au + t) * rA, A.y + Math.sin(au + t) * rA);
+    }
+    ctx.closePath();
+  }
+
+  function blob(ctx, C, rx, ry, rot) {
+    ctx.ellipse(C.x, C.y, rx, ry, rot || 0, 0, 6.2832);
+  }
+
+  /* A layer: union of parts as one clip, then light painted inside it. */
+  function pathParts(ctx, parts) {
+    ctx.beginPath();
+    parts.forEach(function (pt) {
+      if (pt.kind === "blob") blob(ctx, pt.c, pt.rx, pt.ry);
+      else limb(ctx, pt.a, pt.b, pt.rA, pt.rB);
+    });
+  }
+
+  function tone(tones, k) {
+    var c = hex(tones.mid);
+    var r = Math.min(255, Math.round(c[0] * k));
+    var g = Math.min(255, Math.round(c[1] * k));
+    var b = Math.min(255, Math.round(c[2] * k));
+    return "rgb(" + r + "," + g + "," + b + ")";
+  }
+  function hex(h) {
+    return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)];
+  }
+
+  function layer(ctx, w, h, parts, tones, px, creases) {
+    ctx.save();
+    pathParts(ctx, parts);
+    ctx.clip();
+    var g = ctx.createLinearGradient(w * 0.16, h * 0.0, w * 0.86, h * 1.0);
+    g.addColorStop(0, tones.hi);
+    g.addColorStop(0.45, tones.mid);
+    g.addColorStop(1, tones.lo);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    /* cylindrical roundness per part, so limbs read as volumes */
+    /* soft creases at the joints: the cue that reads as a body rather than tubes */
+    (creases || []).forEach(function (cr) {
+      var rr = cr.r * px;
+      var og = ctx.createRadialGradient(cr.c.x, cr.c.y, rr * 0.30, cr.c.x, cr.c.y, rr);
+      og.addColorStop(0, "rgba(16,24,36,0.34)");
+      og.addColorStop(1, "rgba(16,24,36,0)");
+      ctx.fillStyle = og;
+      ctx.beginPath();
+      ctx.arc(cr.c.x, cr.c.y, rr, 0, 6.2832);
+      ctx.fill();
+    });
+
+    ctx.globalAlpha = 0.62;
+    parts.forEach(function (pt) {
+      if (pt.kind === "blob") return;
+      var A = pt.a, B = pt.b;
+      var dx = B.x - A.x, dy = B.y - A.y;
+      var d = Math.sqrt(dx * dx + dy * dy) || 1;
+      var nx = -dy / d, ny = dx / d;
+      /* keep the lit side toward the light (up and to the left) on every limb */
+      if (nx * -0.5 + ny * -0.86 < 0) { nx = -nx; ny = -ny; }
+      var r = Math.max(pt.rA, pt.rB);
+      var mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+      var lg = ctx.createLinearGradient(mx + nx * r, my + ny * r, mx - nx * r, my - ny * r);
+      lg.addColorStop(0, tone(tones, 1.16));
+      lg.addColorStop(0.38, tone(tones, 1.02));
+      lg.addColorStop(1, tone(tones, 0.62));
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      limb(ctx, A, B, pt.rA, pt.rB);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
 
   function draw(ctx, w, h, t, yaw, pitch, opts) {
     opts = opts || {};
     ctx.clearRect(0, 0, w, h);
     var p = pose(t);
     var P = cam(yaw, pitch);
-    var f = opts.fit || fit(w, h, [[yaw, pitch]]);
+    var f = opts.fit || fit(w, h, [[yaw, pitch]], opts.fitExtra);
     var scale = f.scale, ox = f.ox, oy = f.oy;
     function Q(pt) { var q = P(pt); return { x: ox + q.x * scale, y: oy - q.y * scale, d: q.d }; }
+    function R(m) { return m * scale; }
 
     /* floor mat */
-    var m = [[-1.05, -0.50], [1.05, -0.50], [1.05, 0.50], [-1.05, 0.50]].map(function (c) {
+    var m = [[-0.95, -0.42], [0.95, -0.42], [0.95, 0.42], [-0.95, 0.42]].map(function (c) {
       var q = Q(v(c[0], 0, c[1]));
       return { x: q.x, y: q.y };
     });
@@ -251,33 +280,60 @@
     ctx.fill();
     ctx.restore();
 
-    function figure(pp, alpha) {
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      var segs = SEGS.map(function (d) {
-        var a = pp[d[1]];
-        var b = d[2] ? pp[d[2]] : add(pp.chest, v(0.03, 0.18, 0));
-        return { a: a, b: b, r: d[3] * scale, base: d[4], far: d[5], d: (Q(a).d + Q(b).d) / 2 };
-      });
-      segs.sort(function (x, y) { return x.d - y.d; });
-      segs.forEach(function (sg) { capsule(ctx, Q, sg.a, sg.b, sg.r, sg.base, sg.far); });
-      ball(ctx, Q, pp.pel, 0.078 * scale, BODY, false);
-      ball(ctx, Q, pp.chest, 0.092 * scale, BODY, false);
-      ball(ctx, Q, pp.haL, 0.040 * scale, FARB, true);
-      ball(ctx, Q, pp.haR, 0.042 * scale, BODY, false);
-      ball(ctx, Q, pp.head, 0.096 * scale, SKIN, false);
-      ctx.restore();
+    function figure(pp, dim) {
+      var far = FAR;
+      var near = dim ? { hi: "#d0dae8", mid: "#a8b7cb", lo: "#65788f" } : NEAR;
+      var j = {};
+      for (var k in pp) { if (pp.hasOwnProperty(k)) j[k] = Q(pp[k]); }
+      function L(a, b, rA, rB) { return { kind: "limb", a: a, b: b, rA: R(rA), rB: R(rB) }; }
+      function E(c, rx, ry) { return { kind: "blob", c: c, rx: R(rx), ry: R(ry) }; }
+      /* a chain of joints with radii, split into segments so muscle shape shows */
+      function chain(pts, rads, out) {
+        for (var i = 0; i < pts.length - 1; i++) out.push(L(pts[i], pts[i + 1], rads[i], rads[i + 1]));
+      }
+      function mix(a, b, f) { return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }; }
+
+      var neckTop = { x: j.chest.x + R(0.03), y: j.chest.y - R(0.17) };
+      var headC = { x: j.head.x, y: j.head.y + R(0.01) };
+
+      var farParts = [];
+      chain([j.hipL, mix(j.hipL, j.kneeL, 0.55), j.kneeL], [0.086, 0.076, 0.060], farParts);
+      chain([j.kneeL, mix(j.kneeL, j.ankL, 0.35), j.ankL], [0.060, 0.054, 0.036], farParts);
+      farParts.push(L(j.ankL, j.toeL, 0.038, 0.024));
+      chain([j.shL, mix(j.shL, j.elL, 0.5), j.elL], [0.048, 0.044, 0.036], farParts);
+      farParts.push(L(j.elL, j.haL, 0.036, 0.024));
+      layer(ctx, w, h, farParts, far, scale, [{ c: j.kneeL, r: 0.075 }, { c: j.elL, r: 0.055 }]);
+
+      var nearParts = [];
+      nearParts.push(L(j.hipL, j.hipR, 0.076, 0.076));
+      nearParts.push(L(j.pel, mix(j.pel, j.waist, 0.5), 0.088, 0.080));
+      nearParts.push(L(mix(j.pel, j.waist, 0.5), j.waist, 0.080, 0.084));
+      nearParts.push(L(j.waist, mix(j.waist, j.chest, 0.6), 0.084, 0.100));
+      nearParts.push(L(mix(j.waist, j.chest, 0.6), j.chest, 0.100, 0.104));
+      nearParts.push(L(j.chest, j.shL, 0.068, 0.062));
+      nearParts.push(L(j.chest, j.shR, 0.068, 0.062));
+      nearParts.push(L(j.chest, neckTop, 0.058, 0.046));
+      chain([j.hipR, mix(j.hipR, j.kneeR, 0.55), j.kneeR], [0.090, 0.080, 0.062], nearParts);
+      chain([j.kneeR, mix(j.kneeR, j.ankR, 0.35), j.ankR], [0.062, 0.056, 0.038], nearParts);
+      nearParts.push(L(j.ankR, j.toeR, 0.042, 0.026));
+      chain([j.shR, mix(j.shR, j.elR, 0.5), j.elR], [0.050, 0.046, 0.038], nearParts);
+      nearParts.push(L(j.elR, j.haR, 0.038, 0.026));
+      layer(ctx, w, h, nearParts, near, scale, [{ c: j.kneeR, r: 0.080 }, { c: j.elR, r: 0.058 }, { c: j.shR, r: 0.070 }, { c: j.hipR, r: 0.085 }, { c: j.chest, r: 0.070 }]);
+      /* head on its own layer: a touch lighter, and a crease where it leaves the shoulders,
+         so the body still reads as a body from directly above */
+      layer(ctx, w, h, [E(headC, 0.088, 0.104)],
+            dim ? near : { hi: "#f2f7ff", mid: "#b9c9dd", lo: "#5b6e87" }, scale,
+            [{ c: { x: headC.x, y: headC.y + R(0.085) }, r: 0.055 }]);
     }
 
-    if (opts.ghost) figure(pose(0), 0.13);
-    figure(p, 1);
+    figure(p, false);
 
     /* movement path: the hips travel forward into the stretch */
     if (opts.path) {
       ctx.save();
       var hip1 = Q(pose(1).pel);
       var ay = hip1.y + scale * 0.04;
-      var sx = hip1.x + scale * 0.10, ex = hip1.x + scale * 0.46;
+      var sx = hip1.x + scale * 0.10, ex = Math.min(hip1.x + scale * 0.46, w - 12);
       ctx.strokeStyle = "rgba(242,179,102,0.85)";
       ctx.lineWidth = 2.4;
       ctx.setLineDash([6, 5]);
@@ -304,13 +360,14 @@
 <script>
 (function () {
   var ANGLES = [
-    { yaw: 0.16, pitch: 0.10, label: "පැත්ත" },
-    { yaw: 0.86, pitch: 0.14, label: "3/4" },
-    { yaw: 0.30, pitch: 0.42, label: "උඩින්" }
+    { yaw: 0.00, pitch: 0.05, label: "පැත්ත" },
+    { yaw: 0.00, pitch: 1.45, label: "උඩින්" }
   ];
+  var MATC = [{ x: -0.95, y: 0, z: -0.42 }, { x: 0.95, y: 0, z: -0.42 },
+              { x: 0.95, y: 0, z: 0.42 }, { x: -0.95, y: 0, z: 0.42 }];
   var cv = document.getElementById("c"), ctx = cv.getContext("2d");
-  var pills = document.getElementById("pills"), dots = document.getElementById("dots");
-  var cur = 0, fit = null;
+  var pills = document.getElementById("pills");
+  var cur = 0, yaw = ANGLES[0].yaw, pitch = ANGLES[0].pitch, free = false;
 
   ANGLES.forEach(function (a, i) {
     var b = document.createElement("button");
@@ -318,45 +375,46 @@
     b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
     b.onclick = function () { setAngle(i); };
     pills.appendChild(b);
-    var d = document.createElement("span");
-    d.className = "dot" + (i === 0 ? " on" : "");
-    dots.appendChild(d);
   });
 
   function setAngle(i) {
     cur = (i + ANGLES.length) % ANGLES.length;
+    yaw = ANGLES[cur].yaw; pitch = ANGLES[cur].pitch; free = false;
     for (var k = 0; k < pills.children.length; k++) {
       pills.children[k].setAttribute("aria-pressed", k === cur ? "true" : "false");
-      dots.children[k].className = "dot" + (k === cur ? " on" : "");
     }
     draw(now());
   }
 
-  /* swipe */
-  var sx = null;
+  /* drag to turn, swipe to move between the set views */
+  var sx = null, sy = null, moved = 0;
   var fw = document.getElementById("fw");
-  fw.addEventListener("touchstart", function (e) { sx = e.touches[0].clientX; }, { passive: true });
-  fw.addEventListener("touchend", function (e) {
+  function start(x, y) { sx = x; sy = y; moved = 0; }
+  function move(x, y) {
     if (sx === null) return;
-    var dx = e.changedTouches[0].clientX - sx;
-    if (Math.abs(dx) > 34) setAngle(cur + (dx < 0 ? 1 : -1));
-    sx = null;
-  }, { passive: true });
-  fw.addEventListener("pointerdown", function (e) { sx = e.clientX; });
-  fw.addEventListener("pointerup", function (e) {
+    var dx = x - sx;
+    moved += Math.abs(dx);
+    if (Math.abs(dx) > 6) { free = true; yaw += dx * 0.012; sx = x; draw(now()); }
+  }
+  function end(x) {
     if (sx === null) return;
-    var dx = e.clientX - sx;
-    if (Math.abs(dx) > 34) setAngle(cur + (dx < 0 ? 1 : -1));
+    var dx = x - sx;
+    if (!free && Math.abs(dx) > 34) setAngle(cur + (dx < 0 ? 1 : -1));
     sx = null;
-  });
+  }
+  fw.addEventListener("touchstart", function (e) { start(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+  fw.addEventListener("touchmove", function (e) { move(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+  fw.addEventListener("touchend", function (e) { end(e.changedTouches[0].clientX); }, { passive: true });
+  fw.addEventListener("pointerdown", function (e) { start(e.clientX, e.clientY); });
+  fw.addEventListener("pointermove", function (e) { move(e.clientX, e.clientY); });
+  fw.addEventListener("pointerup", function (e) { end(e.clientX); });
 
   /* size */
   function size() {
     var cssW = cv.clientWidth || 360;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(cssW * dpr);
-    cv.height = Math.round(cssW * 0.78 * dpr);
-    fit = null;
+    cv.height = Math.round(cssW * 0.80 * dpr);
   }
   window.addEventListener("resize", size);
 
@@ -370,12 +428,10 @@
     if (u < 0.96) return 1 - (u - 0.72) / 0.24;
     return 0;
   }
-  var last = -1;
   function draw(u) {
     var t = phase(u);
-    if (!fit) fit = Fig3D.fit(cv.width, cv.height, ANGLES.map(function (a) { return [a.yaw, a.pitch]; }));
-    var a = ANGLES[cur];
-    Fig3D.draw(ctx, cv.width, cv.height, t, a.yaw, a.pitch, { fit: fit, path: true });
+    Fig3D.draw(ctx, cv.width, cv.height, t, yaw, pitch,
+               { path: true, fitExtra: (ANGLES[cur] && ANGLES[cur].mat && !free) ? MATC : null });
   }
   function tick() { draw(now()); requestAnimationFrame(tick); }
 
